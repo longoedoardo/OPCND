@@ -85,15 +85,15 @@ function [IntGaussP, IntGaussW] = TriangleGJQuadraturePoints(nGP)
 %
 % INPUT:
 % - nGP       : Scalare, numero di punti di Gauss per ogni dimensione lineare
-%            (nIntGP = nGP^2 punti totali)
+%            (nIntGP = nGP^2 punti totali).
 %
 %**************************************************************************
 %
 % OUTPUT:
 % - IntGaussP : Matrice (nGP^2 x 2) contenente le coordinate (r,s) sul
-%               triangolo di riferimento di vertici (0,0), (1,0), (0,1)
+%               triangolo di riferimento di vertici (0,0), (1,0), (0,1).
 % - IntGaussW : Vettore colonna (nGP^2 x 1) dei pesi di quadratura.
-%               sum(IntGaussW) = 0.5 (area del triangolo di riferimento)
+%               sum(IntGaussW) = 0.5 (area del triangolo di riferimento).
 %
 %**************************************************************************
 
@@ -110,20 +110,10 @@ mu1 = 0.5 * mu1 + 0.5;  A1 = (0.5^2) * A1;
 mu2 = 0.5 * mu2 + 0.5;  A2 = (0.5^1) * A2;
 
 % Generazione dei punti tramite trasformazione di Duffy
-iIntGP = 1;
-for i = 1:nGP
-    for j = 1:nGP
-        m1 = mu1(i);
-        m2 = mu2(j);
-
-        IntGaussP(iIntGP, 1) = m1;
-        IntGaussP(iIntGP, 2) = m2 * (1.0 - m1);
-
-        IntGaussW(iIntGP) = A1(i) * A2(j);
-
-        iIntGP = iIntGP + 1;
-    end
-end
+[M1,M2] = ndgrid(mu1,mu2);
+[W1,W2] = ndgrid(A1,A2);
+IntGaussP = [M1(:), M2(:).*(1-M1(:))];
+IntGaussW = W1(:).*W2(:);
 
 end
 
@@ -178,6 +168,8 @@ function [nodi_rif, pesi_rif] = TriangleDunavantQuadraturePoints(rule)
 %
 % INPUT:
 %   rule       - Grado della regola di quadratura Dunavant
+%
+%**************************************************************************
 %
 % OUTPUT:
 %   nodi_rif   - Coordinate dei nodi di quadratura sul triangolo
