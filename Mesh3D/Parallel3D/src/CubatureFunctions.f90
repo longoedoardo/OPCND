@@ -141,15 +141,16 @@ MODULE CubatureFunctions
       !
       !*******************************************************************************
 
-
       USE TriangleQuadratureGJ
       USE TriangleQuadratureDunavant
+      USE OMP_LIB, ONLY: omp_get_max_threads, omp_get_thread_num
 
       IMPLICIT NONE
 
       !*******************************************************************************
       ! Argomenti
       !*******************************************************************************
+
       REAL(dp), INTENT(IN)               :: vertices(:,:)
       INTEGER, INTENT(IN)                :: facets(:,:)
       INTEGER, INTENT(IN)                :: ade
@@ -157,14 +158,18 @@ MODULE CubatureFunctions
       REAL(dp), INTENT(IN)               :: dbox(6)
       CHARACTER(LEN=*), INTENT(IN)       :: method
       REAL(dp), ALLOCATABLE, INTENT(OUT) :: moments(:)
+
       !*******************************************************************************
       ! Variabili locali
       !*******************************************************************************
+
       INTEGER :: num_indici
       INTEGER :: n_facce
       INTEGER :: n_quad
+      INTEGER :: n_threads
       INTEGER :: k
       INTEGER :: q
+      INTEGER :: tid
 
       REAL(dp) :: A(3)
       REAL(dp) :: B(3)
@@ -181,8 +186,11 @@ MODULE CubatureFunctions
       REAL(dp), ALLOCATABLE :: nodes(:,:)
       REAL(dp), ALLOCATABLE :: weights(:)
 
+      REAL(dp), ALLOCATABLE :: moments_thread(:,:)
+
       REAL(dp) :: cp(3)
       REAL(dp) :: area2
+
       !*******************************************************************************
 
       ! Dimensioni
@@ -192,16 +200,25 @@ MODULE CubatureFunctions
       CALL triangle_quadrature(method, ade, nodes, weights)
       n_quad = SIZE(weights)
 
+      ! Numero massimo di thread utilizzabili dalla regione parallela
+      n_threads = omp_get_max_threads()
+
+      ! Ogni colonna contiene i momenti accumulati da un singolo thread
+      ALLOCATE(moments_thread(num_indici, n_threads))
+      moments_thread = 0.0_dp
+
+      !$OMP PARALLEL DEFAULT(NONE)                                      &
+      !$OMP& SHARED(vertices, facets, nodes, weights, chebyshev_indices, &
+      !$OMP&        dbox, moments_thread, n_facce, n_quad)              &
+      !$OMP& PRIVATE(tid, k, q, V_face, A, B, cp, area2, norm_ext,     &
+      !$OMP&         XYZW, WV_CUB, moms_facet_raw)
+
+      tid = omp_get_thread_num() + 1
+
       ALLOCATE(XYZW(n_quad, 3))
       ALLOCATE(WV_CUB(n_quad))
-      ALLOCATE(moments(num_indici))
-      moments = 0.0_dp
 
-      !$OMP PARALLEL DO DEFAULT(NONE) SCHEDULE(DYNAMIC,16)             &
-      !$OMP& SHARED(vertices, facets, nodes, weights, chebyshev_indices, &
-      !$OMP&        dbox, moments, n_facce, n_quad)                    &
-      !$OMP& PRIVATE(k, q, V_face, A, B, cp, area2, norm_ext,         &
-      !$OMP&         XYZW, WV_CUB, moms_facet_raw)
+      !$OMP DO SCHEDULE(DYNAMIC,16)
 
       DO k = 1, n_facce
 
@@ -233,13 +250,33 @@ MODULE CubatureFunctions
          norm_ext = cp / area2
 
          ! Calcolo dei momenti sulla faccia
-         CALL cubature_tens_chebyshev_facet_V(XYZW, WV_CUB, chebyshev_indices, dbox, moms_facet_raw)
+         CALL cubature_tens_chebyshev_facet_V( &
+              XYZW, WV_CUB, chebyshev_indices, dbox, moms_facet_raw)
 
-         ! Contributo della faccia
-         moments = moments + norm_ext(1) * moms_facet_raw
+         ! Accumulo locale del thread
+         moments_thread(:,tid) = moments_thread(:,tid) + &
+                                 norm_ext(1) * moms_facet_raw
 
       END DO
-      !$OMP END PARALLEL DO
+
+      !$OMP END DO
+
+      DEALLOCATE(XYZW)
+      DEALLOCATE(WV_CUB)
+
+      !$OMP END PARALLEL
+
+      !*******************************************************************************
+
+      ! Somma finale dei contributi calcolati dai diversi thread
+      ALLOCATE(moments(num_indici))
+      moments = 0.0_dp
+
+      DO tid = 1, n_threads
+         moments = moments + moments_thread(:,tid)
+      END DO
+
+      DEALLOCATE(moments_thread)
 
    END SUBROUTINE chebyshev_moments_polyhedron
 
