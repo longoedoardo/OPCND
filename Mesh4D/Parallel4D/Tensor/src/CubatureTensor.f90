@@ -37,7 +37,7 @@ MODULE CubatureTensor
       !
       !*******************************************************************************
 
-      USE OMP_LIB, ONLY: omp_get_thread_num
+      USE OMP_LIB, ONLY: omp_get_max_threads, omp_get_thread_num
 
       IMPLICIT NONE
 
@@ -61,6 +61,8 @@ MODULE CubatureTensor
       INTEGER :: n_facce
       INTEGER :: n_vertici
       INTEGER :: f
+      INTEGER :: tid
+      INTEGER :: n_threads
       INTEGER :: n1
       INTEGER :: n2
       INTEGER :: n3
@@ -72,7 +74,7 @@ MODULE CubatureTensor
       REAL(dp), ALLOCATABLE :: T_ref(:)
       REAL(dp), ALLOCATABLE :: W_ref(:)
 
-      REAL(dp), ALLOCATABLE :: moments_facets(:,:)
+      REAL(dp), ALLOCATABLE :: moments_thread(:,:)
 
       REAL(dp), ALLOCATABLE :: XYZTW(:,:)
       REAL(dp), ALLOCATABLE :: WV_X(:)
@@ -89,8 +91,12 @@ MODULE CubatureTensor
 
       CALL PrismQuadratureRule(ade, method, XI_ref, ETA_ref, T_ref, W_ref)
 
-      ALLOCATE(moments_facets(num_indici, n_facce))
-      moments_facets = 0.0_dp
+      ! Un accumulatore separato per thread evita scritture concorrenti
+      ! nella stessa matrice e la successiva riduzione viene eseguita alla
+      ! fine della regione OpenMP.
+      n_threads = omp_get_max_threads()
+      ALLOCATE(moments_thread(num_indici, n_threads))
+      moments_thread = 0.0_dp
 
       ! Parallelizzazione sulle facce
       !
@@ -98,15 +104,24 @@ MODULE CubatureTensor
       ! Le variabili temporanee relative alla singola faccia sono private
       ! a ciascun thread.
 
-      !$OMP PARALLEL DEFAULT(SHARED) &
-      !$OMP PRIVATE(f, n1, n2, n3, V_prism, XYZTW, WV_X, facet_moments)
+      !$OMP PARALLEL DEFAULT(NONE)                                      &
+      !$OMP& SHARED(vertices_4d, facets, XI_ref, ETA_ref, T_ref, W_ref, &
+      !$OMP&        chebyshev_indices, dbox, moments_thread, n_facce,   &
+      !$OMP&        n_vertici, n_threads, num_indici)                    &
+      !$OMP& PRIVATE(tid, f, n1, n2, n3, V_prism, XYZTW, WV_X,           &
+      !$OMP&         facet_moments)
 
-      !$OMP DO SCHEDULE(STATIC)
+      tid = omp_get_thread_num() + 1
+
+      ! I buffer vengono allocati una sola volta per thread e riutilizzati
+      ! per tutte le facce assegnate a quel thread.
+      ALLOCATE(XYZTW(SIZE(W_ref), 4))
+      ALLOCATE(WV_X(SIZE(W_ref)))
+      ALLOCATE(facet_moments(num_indici))
+
+      !$OMP DO SCHEDULE(DYNAMIC,16)
 
       DO f = 1, n_facce
-
-         ALLOCATE(XYZTW(SIZE(W_ref), 4))
-         ALLOCATE(WV_X(SIZE(W_ref)))
 
          n1 = facets(f,1)
          n2 = facets(f,2)
@@ -128,23 +143,25 @@ MODULE CubatureTensor
             CALL cubature_tens_chebyshev_facet_4D( &
                   XYZTW, WV_X, chebyshev_indices, dbox, facet_moments)
 
-            moments_facets(:,f) = facet_moments
-
-            DEALLOCATE(facet_moments)
+            moments_thread(:,tid) = moments_thread(:,tid) + facet_moments
 
          END IF
-
-         DEALLOCATE(XYZTW, WV_X)
 
       END DO
 
       !$OMP END DO
+
+      DEALLOCATE(XYZTW, WV_X, facet_moments)
       !$OMP END PARALLEL
 
+      ! Riduzione finale degli accumulatori thread-local.
       ALLOCATE(moments(num_indici))
-      moments = SUM(moments_facets, DIM=2)
+      moments = 0.0_dp
+      DO tid = 1, n_threads
+         moments = moments + moments_thread(:,tid)
+      END DO
 
-      DEALLOCATE(moments_facets)
+      DEALLOCATE(moments_thread)
 
       DEALLOCATE(XI_ref)
       DEALLOCATE(ETA_ref)

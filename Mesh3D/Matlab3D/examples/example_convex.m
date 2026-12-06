@@ -22,7 +22,7 @@ addpath(fullfile(projectRoot, 'src'));
 %  Parametri e caricamento mesh
 %**************************************************************************
 
-ade = 6;
+ade = 10;
 
 fprintf('\n');
 fprintf('**************************************************************\n');
@@ -86,7 +86,6 @@ fprintf('Inizio Cubatura...\n');
 [XYZ, W] = OPC3D(ade, vertices, facets, "D");
 %[XYZ, W] = OPC3D(ade, vertices, facets, "GJ");
 elapsedTime = timeit(@() OPC3D(ade, vertices, facets, "D"));
-
 I = W' * f(XYZ(:,1), XYZ(:,2), XYZ(:,3));
 
 %**************************************************************************

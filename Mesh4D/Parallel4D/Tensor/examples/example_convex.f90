@@ -3,79 +3,66 @@ PROGRAM example_convex
 USE TypesDef, ONLY: dp
 USE PolyhedronMesh, ONLY: t_polyhedron, MeshReader
 USE OPC4D_Parallel_Tensor_Module, ONLY: OPC4D_Parallel_Tensor
-USE OMP_LIB, ONLY: omp_get_wtime, omp_get_max_threads
+USE OMP_LIB, ONLY: omp_get_wtime, omp_set_num_threads, omp_set_dynamic
 
 IMPLICIT NONE
 
 !***********************************************************************
 !
-!   Esempio:
-!       Cubatura 4D su dominio poliedrale convesso in movimento
+!   Benchmark della costruzione della regola di quadratura 4D tensoriale.
+!   I risultati vengono salvati in benchmark_quadratura.csv.
 !
 !   Descrizione:
 !       Questo esempio dimostra l'utilizzo del metodo
 !       OptimalPolyCuba4D Tensor parallelizzato con OpenMP per
-!       l'integrazione di una funzione su un dominio spazio-temporale
-!       (x, y, z, tau), ottenuto dalla deformazione lineare, per
-!       tau in [0,1], di un poliedro convesso rappresentato da una
-!       mesh superficiale triangolare.
-!
-!       La configurazione iniziale (tau = 0) e quella finale (tau = 1)
-!       sono lette rispettivamente da convex_vertex.dat e
-!       convex_vertex_new.dat, con la stessa connettivita' delle facce.
+!       l'integrazione di una funzione su un dominio spazio-temporale,
+!       ottenuto dalla deformazione lineare di un poliedro convesso.
 !
 !***********************************************************************
 
 !***********************************************************************
-! Dichiarazione delle variabili
+!   Dichiarazione delle variabili
 !***********************************************************************
 
-INTEGER                         :: ade
-INTEGER                         :: n_vertici
-INTEGER                         :: n_facce
-INTEGER                         :: n_threads
-INTEGER                         :: i
-
-REAL(dp)                        :: Integrale
-REAL(dp)                        :: elapsedTime
-REAL(dp)                        :: t_start
-REAL(dp)                        :: t_end
-
+INTEGER, PARAMETER              :: n_ade = 15
+INTEGER, PARAMETER              :: n_config = 4
+INTEGER, PARAMETER              :: thread_list(n_config) = [2, 4, 8, 16]
+INTEGER                         :: ade, n_threads, j
+INTEGER                         :: n_vertici, n_facce
+REAL(dp)                        :: Integrale, IntegraleSeriale
+REAL(dp)                        :: tempoSeriale, tempoParallelo
+REAL(dp)                        :: speedup, efficienza, erroreIntegrale
+INTEGER                         :: n_punti
 REAL(dp), ALLOCATABLE           :: XYZT(:,:)
 REAL(dp), ALLOCATABLE           :: W(:)
+REAL(dp)                        :: t_start, t_end
 
 TYPE(t_polyhedron)              :: poly
 
 CHARACTER(LEN=256)              :: vertici_file
 CHARACTER(LEN=256)              :: vertici_new_file
 CHARACTER(LEN=256)              :: tri_file
+INTEGER                         :: csv_unit
 
 !***********************************************************************
-! Parametri e caricamento mesh
+!   Parametri e caricamento mesh
 !***********************************************************************
 
-ade = 10
-
-! Numero massimo di thread disponibili/utilizzabili.
-n_threads = omp_get_max_threads()
+CALL omp_set_dynamic(.FALSE.)
 
 WRITE(*,'(A)')
 WRITE(*,'(A)') '**************************************************************'
-WRITE(*,'(A)') '                  OPC4D Parallel Tensor'
-WRITE(*,'(A)') '    Cubatura su Dominio Poliedrale Convesso in Movimento'
+WRITE(*,'(A)') '                 OPTIMALPOLYCUBA4D TENSOR'
+WRITE(*,'(A)') '        Cubatura su Dominio Poliedrale Convesso in Movimento'
 WRITE(*,'(A)') '**************************************************************'
 WRITE(*,'(A)')
-
-WRITE(*,'(A,I0)') 'Ade:                   ', ade
-WRITE(*,'(A,I0)') 'Numero di thread:      ', n_threads
 
 ! Percorsi relativi alla cartella examples.
-vertici_file     = 'convex_vertex.dat'
-vertici_new_file = 'convex_vertex_new.dat'
-tri_file         = 'convex_tri.dat'
+vertici_file     = 'concave_vertex.dat'
+vertici_new_file = 'concave_vertex_new.dat'
+tri_file         = 'concave_tri.dat'
 
-! Lettura della mesh superficiale triangolare (configurazione iniziale
-! e finale) e della connettivita' delle facce.
+! Lettura della mesh superficiale triangolare iniziale e finale.
 CALL MeshReader(vertici_file, vertici_new_file, tri_file, poly)
 
 n_vertici = SIZE(poly%vertici,1)
@@ -85,53 +72,61 @@ WRITE(*,'(A,I0)') 'Numero di vertici:     ', n_vertici
 WRITE(*,'(A,I0)') 'Numero di facce:       ', n_facce
 
 !***********************************************************************
-! Definizione funzione integranda
+!   Definizione funzione integranda
 !***********************************************************************
 
-WRITE(*,'(A)') 'Funzione integranda:   f(x,y,z,tau) = 1'
+OPEN(NEWUNIT=csv_unit, FILE='benchmark_quadratura.csv', STATUS='REPLACE', ACTION='WRITE')
+WRITE(csv_unit,'(A)') 'ade,modalita,n_threads,tempo_s,n_punti,integrale,speedup,efficienza,errore_integrale'
 
-!***********************************************************************
-! Inizio regola di cubatura
-!***********************************************************************
+DO ade = 1, n_ade
+    WRITE(*,'(/,A,I0,A,I0)') 'Cambio ade: ', ade, ' di ', n_ade
 
-WRITE(*,'(A)')
-WRITE(*,'(A)') 'Inizio Cubatura...'
+    CALL omp_set_num_threads(1)
+    t_start = omp_get_wtime()
+    CALL OPC4D_Parallel_Tensor(ade, poly%vertici, poly%vertici_new, &
+        poly%facce, 'GJCC', XYZT, W)
+    t_end = omp_get_wtime()
+    tempoSeriale = t_end - t_start
+    n_punti = SIZE(W)
+    IntegraleSeriale = SUM(W)
 
-! Misura del tempo reale di esecuzione.
-t_start = omp_get_wtime()
+    WRITE(csv_unit,'(I0,A,ES24.16,A,I0,A,ES24.16,A,ES24.16,A,ES24.16,A,ES24.16)') &
+        ade, ',seriale,1,', tempoSeriale, ',', n_punti, ',', IntegraleSeriale, ',', &
+        1.0_dp, ',', 1.0_dp, ',', 0.0_dp
 
-CALL OPC4D_Parallel_Tensor(ade, poly%vertici, poly%vertici_new, poly%facce, 'GJCC', XYZT, W)
+    DO j = 1, n_config
+        n_threads = thread_list(j)
+        CALL omp_set_num_threads(n_threads)
+        t_start = omp_get_wtime()
+        CALL OPC4D_Parallel_Tensor(ade, poly%vertici, poly%vertici_new, &
+            poly%facce, 'GJCC', XYZT, W)
+        t_end = omp_get_wtime()
+        tempoParallelo = t_end - t_start
+        n_punti = SIZE(W)
+        Integrale = SUM(W)
+        speedup = tempoSeriale / MAX(tempoParallelo, TINY(1.0_dp))
+        efficienza = speedup / REAL(n_threads, dp)
+        erroreIntegrale = ABS(Integrale - IntegraleSeriale)
 
-t_end = omp_get_wtime()
+        WRITE(csv_unit,'(I0,A,I0,A,ES24.16,A,I0,A,ES24.16,A,ES24.16,A,ES24.16,A,ES24.16)') &
+            ade, ',parallelo,', n_threads, ',', tempoParallelo, ',', n_punti, ',', &
+            Integrale, ',', speedup, ',', efficienza, ',', erroreIntegrale
+    END DO
 
-elapsedTime = t_end - t_start
-
-!***********************************************************************
-! Calcolo dell'integrale
-!***********************************************************************
-
-Integrale = 0.0_dp
-
-DO i = 1, SIZE(W)
-    Integrale = Integrale + &
-                W(i) * f(XYZT(i,1), XYZT(i,2), XYZT(i,3), XYZT(i,4))
+    IF (ALLOCATED(XYZT)) DEALLOCATE(XYZT)
+    IF (ALLOCATED(W)) DEALLOCATE(W)
 END DO
 
-!***********************************************************************
-! Visualizzazione risultati
-!***********************************************************************
-
-WRITE(*,'(A)') 'Fine Cubatura...'
-
-WRITE(*,'(A)')
-WRITE(*,'(A,I0)')       'Numero di nodi 4D:      ', SIZE(W)
-WRITE(*,'(A,F0.15)')    'Integrale numerico:     ', Integrale
-WRITE(*,'(A,ES14.6,A)') 'Tempo di calcolo:       ', elapsedTime, ' s'
+CLOSE(csv_unit)
+WRITE(*,'(A)') 'Benchmark completato: benchmark_quadratura.csv'
 
 CONTAINS
 
 !***********************************************************************
-! Funzione integranda
+!   Funzione integranda
+!
+!   Modificare esclusivamente questa funzione per cambiare
+!   l'integranda dell'esempio.
 !***********************************************************************
 
 REAL(dp) FUNCTION f(x,y,z,tau)
